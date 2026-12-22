@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="hi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AgentDesk — Hindi Voice Agent</title>
+<style>
+  :root{--bg:#fdfcf7;--ink:#141310;--muted:#6b675e;--line:#ddd8cc;--accent:#b42318;--card:#fff}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);
+       font-family:Georgia,'Times New Roman',serif}
+  main{max-width:760px;margin:0 auto;padding:32px 20px 64px}
+  header{border-bottom:3px double var(--ink);padding-bottom:14px;margin-bottom:20px}
+  h1{margin:0;font-size:34px;letter-spacing:.5px}
+  h1 span{color:var(--accent)}
+  .sub{color:var(--muted);font-size:15px;margin-top:6px}
+  #mode{font-size:12px;text-transform:uppercase;letter-spacing:1.5px;color:var(--accent)}
+  #log{display:flex;flex-direction:column;gap:10px;min-height:220px;margin:18px 0}
+  .msg{background:var(--card);border:1px solid var(--line);padding:12px 16px;
+       white-space:pre-wrap;line-height:1.5;font-size:16px}
+  .msg.user{border-left:4px solid var(--ink);align-self:flex-end;max-width:85%}
+  .msg.agent{border-left:4px solid var(--accent);align-self:flex-start;max-width:85%}
+  .msg small{display:block;color:var(--muted);font-size:12px;margin-top:6px;
+             text-transform:uppercase;letter-spacing:1px}
+  .approval{border:1px solid var(--accent);background:#fff8f6;padding:14px 16px}
+  .approval button{margin-right:8px}
+  .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+  input[type=text]{flex:1;min-width:220px;padding:12px 14px;font-size:16px;
+       border:1px solid var(--ink);background:#fff;font-family:inherit}
+  button{padding:12px 18px;font-size:15px;border:1px solid var(--ink);
+       background:var(--ink);color:#fff;cursor:pointer;font-family:inherit}
+  button.secondary{background:#fff;color:var(--ink)}
+  button.listening{background:var(--accent);border-color:var(--accent)}
+  select{padding:11px;border:1px solid var(--ink);background:#fff;font-family:inherit}
+  .chips{margin:14px 0;display:flex;gap:8px;flex-wrap:wrap}
+  .chip{border:1px solid var(--line);background:#fff;padding:7px 12px;font-size:14px;cursor:pointer}
+  .chip:hover{border-color:var(--ink)}
+  label{font-size:14px;color:var(--muted)}
+  footer{margin-top:28px;border-top:1px solid var(--line);padding-top:12px;
+         color:var(--muted);font-size:13px;line-height:1.6}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div id="mode">demo mode</div>
+    <h1>Agent<span>Desk</span></h1>
+    <div class="sub">Hindi / Hinglish voice agent — bolo ya type karo, kaam hoga.
+      Sensitive kaam (email, delete) pehle tumhari approval mangega.</div>
+  </header>
+
+  <div class="chips" id="chips"></div>
+  <div id="log" aria-live="polite"></div>
+
+  <form class="row" id="form">
+    <button type="button" id="mic" class="secondary" title="Voice input">🎙 Bolo</button>
+    <select id="lang" title="Speech language">
+      <option value="hi-IN" selected>Hindi (hi-IN)</option>
+      <option value="en-IN">English India (en-IN)</option>
+    </select>
+    <input type="text" id="text" placeholder="e.g. YouTube kholo / note banao: kal interview hai"
+           autocomplete="off" autofocus>
+    <button type="submit">Karo</button>
+  </form>
+  <p><label><input type="checkbox" id="speak" checked> Jawab bol kar bhi sunao (speech synthesis)</label></p>
+
+  <footer>
+    Voice Chrome/Edge mein best chalta hai (Web Speech API). Mic na chale to type karo —
+    har command text se bhi chalta hai. Email/delete sirf simulation hai, asli mein kuch
+    nahi bheja ya delete hota.
+  </footer>
+</main>
+
+<script>
+const log = document.getElementById('log');
+const textInput = document.getElementById('text');
+const langSel = document.getElementById('lang');
+
+function addMsg(text, who, meta) {
+  const div = document.createElement('div');
+  div.className = 'msg ' + who;
+  div.textContent = text;
+  if (meta) { const s = document.createElement('small'); s.textContent = meta; div.appendChild(s); }
+  log.appendChild(div);
+  div.scrollIntoView({behavior:'smooth', block:'end'});
+  return div;
+}
+
+function speak(text) {
+  if (!document.getElementById('speak').checked || !('speechSynthesis' in window)) return;
+  const u = new SpeechSynthesisUtterance(text);
+  u.lang = langSel.value;
+  speechSynthesis.cancel();
+  speechSynthesis.speak(u);
+}
+
+async function sendCommand(text) {
+  if (!text.trim()) return;
+  addMsg(text, 'user');
+  textInput.value = '';
+  let data;
+  try {
+    const res = await fetch('/api/command', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({text})
+    });
+    data = await res.json();
+  } catch (e) {
+    addMsg('Server se connect nahi ho raha. server.py chal raha hai?', 'agent');
+    return;
+  }
+  addMsg(data.reply || 'Ho gaya.', 'agent', data.tool ? 'tool: ' + data.tool : '');
+  speak(data.reply || '');
+  if (data.url) window.open(data.url, '_blank');
+  if (data.needs_approval && data.approval_id) showApproval(data);
+}
+
+function showApproval(data) {
+  const box = document.createElement('div');
+  box.className = 'approval';
+  box.innerHTML = '<strong>Approval chahiye:</strong> ';
+  box.appendChild(document.createTextNode(data.description || ''));
+  box.appendChild(document.createElement('br'));
+  const yes = document.createElement('button');
+  yes.textContent = 'Approve karo';
+  const no = document.createElement('button');
+  no.textContent = 'Cancel';
+  no.className = 'secondary';
+  const decide = async (approved) => {
+    box.remove();
+    const res = await fetch('/api/approve', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({approval_id: data.approval_id, approved})
+    });
+    const out = await res.json();
+    addMsg(out.reply, 'agent', out.simulated ? 'simulated — asli action nahi hua' : '');
+    speak(out.reply);
+  };
+  yes.onclick = () => decide(true);
+  no.onclick = () => decide(false);
+  box.append(yes, no);
+  log.appendChild(box);
+  box.scrollIntoView({behavior:'smooth'});
+}
+
+document.getElementById('form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  sendCommand(textInput.value);
+});
+
+// Voice input — browser Web Speech API, no API key, no cost.
+const micBtn = document.getElementById('mic');
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+if (!SR) {
+  micBtn.textContent = '🎙 Voice nahi hai';
+  micBtn.disabled = true;
+  micBtn.title = 'Is browser mein Web Speech API nahi hai — Chrome/Edge try karo, ya type karo.';
+} else {
+  const rec = new SR();
+  rec.interimResults = false;
+  rec.onresult = (e) => sendCommand(e.results[0][0].transcript);
+  rec.onend = () => { micBtn.classList.remove('listening'); micBtn.textContent = '🎙 Bolo'; };
+  rec.onerror = () => { micBtn.classList.remove('listening'); micBtn.textContent = '🎙 Bolo'; };
+  micBtn.onclick = () => {
+    rec.lang = langSel.value;
+    micBtn.classList.add('listening');
+    micBtn.textContent = '🔴 Sun raha hoon…';
+    try { rec.start(); } catch (e) { /* already running */ }
+  };
+}
+
+// Example chips + mode from server
+fetch('/api/tools').then(r => r.json()).then(({tools}) => {
+  const chips = document.getElementById('chips');
+  tools.forEach(t => {
+    const c = document.createElement('button');
+    c.className = 'chip';
+    c.textContent = t.example;
+    c.onclick = () => { textInput.value = t.example.split(' / ')[0]; textInput.focus(); };
+    chips.appendChild(c);
+  });
+}).catch(() => {});
+fetch('/api/health').then(r => r.json()).then(h => {
+  document.getElementById('mode').textContent =
+    h.mode === 'nvidia-llm+rules' ? 'NVIDIA brain + rules · memory on'
+      : h.mode === 'demo-rules' ? 'demo mode — rule-based'
+      : h.mode;
+}).catch(() => {});
+
+addMsg('Namaste Shaurya! Bolo ya type karo — "YouTube kholo", "yaad rakho mera interview kal hai", "kya yaad hai tumhe", ya koi bhi free-form sawal.', 'agent');
+</script>
+</body>
+</html>
